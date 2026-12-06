@@ -378,6 +378,8 @@
             'ttk_badge_prep': { ru: 'ПРОРАБОТКА', en: 'DRAFT' },
             'ttk_yield': { ru: 'Выход:', en: 'Yield:' },
             'ttk_add_to_menu': { ru: 'В меню', en: 'Add to Menu' },
+            'ttk_add_to_recipes': { ru: 'На сайт рецептов', en: 'To Recipes Site' },
+            'ttk_remove_from_recipes': { ru: 'Убрать с сайта рецептов', en: 'Remove from Recipes Site' },
             'ttk_remove_from_menu': { ru: 'Убрать из меню', en: 'Remove from Menu' },
             'ttk_assembly': { ru: 'Сборка блюда', en: 'Assembly' },
             'ttk_preps_tab': { ru: 'Заготовки (ПФ)', en: 'Preparations' },

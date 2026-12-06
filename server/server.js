@@ -8,6 +8,8 @@
 //   POST /api/login {login, password}       -> 200 {ok:true, token, login, userId} | 401 {error:'bad_credentials'}
 //   POST /api/logout                        (Bearer) -> 200 {ok:true}
 //   POST /api/delete-account                (Bearer) -> 200 {ok:true} — полное удаление аккаунта и всех его данных (без восстановления)
+//   GET  /api/public-menu/:login           (публично, только если включён флаг publicMenu) -> {login, dishes:[{name, category, price, img}]}
+//   GET  /api/public-recipes/:login        (публично, только блюда с флагом onRecipeSite) -> {login, dishes:[{id, name, category, img, yield, portions, calories, protein, fat, carbs, ingredients, steps, subRecipes}]}
 //   GET  /api/pull                          (Bearer) -> {state, keyTs} — данные ТОЛЬКО этого пользователя
 //   POST /api/push {deviceId, state, keyTs} (Bearer) -> {state, keyTs} — merge per-collection LWW внутри аккаунта
 //   GET  /...                               -> статика фронта (FRONT_DIR)
@@ -581,6 +583,51 @@ const server = http.createServer(async (req, res) => {
             await backend.saveUserStore(user.userId, merged);
             console.log('[chefos] push', user.login, 'device', body.deviceId || '?', '-> keys:', Object.keys(merged.state).length);
             send(res, 200, { state: merged.state, keyTs: merged.keyTs });
+            return;
+        }
+
+        // --- public-recipes (сайт рецептов): только блюда с флагом onRecipeSite, полный рецепт без себестоимости и цен ---
+        // Флаг ставится кнопкой «На сайт рецептов» в карточке ТТК (только роль шефа).
+        // Отдельного мастер-флага нет: сам флаг на блюде и есть публикация.
+        if (req.method === 'GET' && p.startsWith('/api/public-recipes/')) {
+            if (!rateLimit('pubrecipes:' + clientIp(req), 120, 3600 * 1000)) { send(res, 429, { ok: false, error: 'rate_limited' }); return; }
+            const login = decodeURIComponent(p.slice('/api/public-recipes/'.length)).trim().toLowerCase();
+            if (!validateLogin(login)) { send(res, 404, { ok: false, error: 'not_found' }); return; }
+            const users = await backend.loadUsers();
+            const user = users[login];
+            if (!user) { send(res, 404, { ok: false, error: 'not_found' }); return; }
+            const store = (await backend.loadUserStore(user.userId)) || { state: {} };
+            const st = store.state || {};
+            const dishes = ((st.menuDB || []).filter(d => d && d.type === 'dish' && d.onRecipeSite === true)).map(d => ({
+                id: d.id, name: d.name || '', category: d.category || '',
+                img: (typeof d.img === 'string' && d.img.length < 150000) ? d.img : '',
+                yield: d.yield || 0, portions: d.portions || 1,
+                calories: d.calories || 0, protein: d.protein || 0, fat: d.fat || 0, carbs: d.carbs || 0,
+                ingredients: Array.isArray(d.ingredients) ? d.ingredients.map(i => ({ name: i.name || '', weight: i.weight || '' })) : [],
+                steps: Array.isArray(d.steps) ? d.steps : [],
+                subRecipes: Array.isArray(d.subRecipes) ? d.subRecipes.map(s => ({ name: s.name || '', yield: s.yield || '', ingredients: Array.isArray(s.ingredients) ? s.ingredients : [], steps: Array.isArray(s.steps) ? s.steps : [] })) : []
+            }));
+            send(res, 200, { ok: true, login: user.login, dishes });
+            return;
+        }
+
+        // --- public-menu (гостевое меню по QR): только блюда в меню, без себестоимости и внутренних данных ---
+        // Включается переключателем в приложении (state.publicMenu === true).
+        if (req.method === 'GET' && p.startsWith('/api/public-menu/')) {
+            if (!rateLimit('pubmenu:' + clientIp(req), 120, 3600 * 1000)) { send(res, 429, { ok: false, error: 'rate_limited' }); return; }
+            const login = decodeURIComponent(p.slice('/api/public-menu/'.length)).trim().toLowerCase();
+            if (!validateLogin(login)) { send(res, 404, { ok: false, error: 'not_found' }); return; }
+            const users = await backend.loadUsers();
+            const user = users[login];
+            if (!user) { send(res, 404, { ok: false, error: 'not_found' }); return; }
+            const store = (await backend.loadUserStore(user.userId)) || { state: {} };
+            const st = store.state || {};
+            if (st.publicMenu !== true) { send(res, 404, { ok: false, error: 'not_found' }); return; }
+            const dishes = ((st.menuDB || []).filter(d => d && d.type === 'dish' && d.isTTKActive)).map(d => ({
+                name: d.name || '', category: d.category || '', price: Number(d.menuPrice) || 0,
+                img: (typeof d.img === 'string' && d.img.length < 150000) ? d.img : ''
+            }));
+            send(res, 200, { ok: true, login: user.login, dishes });
             return;
         }
 
